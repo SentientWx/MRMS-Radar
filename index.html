@@ -1,0 +1,520 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MRMS Radar Viewer</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: 'Segoe UI', system-ui, sans-serif;
+      background: #0d1117;
+      color: #e6edf3;
+      height: 100dvh;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    /* ── Header ── */
+    header {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 10px 16px;
+      background: #161b22;
+      border-bottom: 1px solid #30363d;
+      flex-shrink: 0;
+      z-index: 1000;
+    }
+    header h1 {
+      font-size: 1rem;
+      font-weight: 600;
+      letter-spacing: .03em;
+      color: #58a6ff;
+    }
+    header .badge {
+      font-size: .7rem;
+      background: #1f6feb33;
+      color: #58a6ff;
+      border: 1px solid #1f6feb66;
+      padding: 2px 7px;
+      border-radius: 20px;
+    }
+    #status {
+      margin-left: auto;
+      font-size: .75rem;
+      color: #8b949e;
+    }
+    #status.live::before {
+      content: '';
+      display: inline-block;
+      width: 7px; height: 7px;
+      background: #3fb950;
+      border-radius: 50%;
+      margin-right: 5px;
+      animation: pulse 1.5s infinite;
+    }
+    @keyframes pulse {
+      0%, 100% { opacity: 1; }
+      50% { opacity: .35; }
+    }
+
+    /* ── Map ── */
+    #map {
+      flex: 1;
+      min-height: 0;
+    }
+
+    /* ── Control bar ── */
+    #controls {
+      background: #161b22;
+      border-top: 1px solid #30363d;
+      padding: 10px 16px 12px;
+      flex-shrink: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .ctrl-row {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    /* timestamp label */
+    #time-label {
+      font-size: .8rem;
+      color: #c9d1d9;
+      min-width: 160px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* play/pause */
+    #btn-play {
+      width: 34px; height: 34px;
+      border: none;
+      border-radius: 6px;
+      background: #238636;
+      color: #fff;
+      cursor: pointer;
+      display: flex; align-items: center; justify-content: center;
+      flex-shrink: 0;
+      transition: background .15s;
+    }
+    #btn-play:hover { background: #2ea043; }
+    #btn-play svg { pointer-events: none; }
+
+    /* step buttons */
+    .btn-step {
+      width: 28px; height: 28px;
+      border: 1px solid #30363d;
+      border-radius: 5px;
+      background: #21262d;
+      color: #c9d1d9;
+      cursor: pointer;
+      display: flex; align-items: center; justify-content: center;
+      transition: background .15s;
+    }
+    .btn-step:hover { background: #30363d; }
+
+    /* timeline slider */
+    #timeline {
+      flex: 1;
+      min-width: 120px;
+      accent-color: #58a6ff;
+      cursor: pointer;
+    }
+
+    /* speed select */
+    select {
+      background: #21262d;
+      border: 1px solid #30363d;
+      color: #c9d1d9;
+      border-radius: 5px;
+      padding: 4px 8px;
+      font-size: .75rem;
+      cursor: pointer;
+    }
+
+    /* opacity slider */
+    #opacity-label { font-size: .75rem; color: #8b949e; white-space: nowrap; }
+    #opacity { width: 90px; accent-color: #58a6ff; cursor: pointer; }
+
+    /* color scheme */
+    #scheme { font-size: .75rem; }
+
+    /* base map toggle */
+    .base-btns { display: flex; gap: 4px; }
+    .base-btn {
+      font-size: .7rem;
+      padding: 3px 9px;
+      border-radius: 4px;
+      border: 1px solid #30363d;
+      background: #21262d;
+      color: #8b949e;
+      cursor: pointer;
+      transition: all .15s;
+    }
+    .base-btn.active {
+      background: #1f6feb22;
+      border-color: #58a6ff;
+      color: #58a6ff;
+    }
+
+    /* loading overlay */
+    #loading {
+      position: absolute;
+      inset: 0;
+      background: #0d111799;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      z-index: 9999;
+      pointer-events: none;
+      transition: opacity .3s;
+    }
+    #loading.hidden { opacity: 0; }
+    .spinner {
+      width: 36px; height: 36px;
+      border: 3px solid #30363d;
+      border-top-color: #58a6ff;
+      border-radius: 50%;
+      animation: spin .8s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    /* Leaflet overrides */
+    .leaflet-control-attribution { font-size: 9px !important; }
+    .leaflet-bar a { background: #21262d !important; color: #c9d1d9 !important; border-color: #30363d !important; }
+    .leaflet-bar a:hover { background: #30363d !important; }
+  </style>
+</head>
+<body>
+
+<header>
+  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#58a6ff" stroke-width="2">
+    <circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/>
+    <line x1="12" y1="2" x2="12" y2="5"/><line x1="12" y1="19" x2="12" y2="22"/>
+    <line x1="2" y1="12" x2="5" y2="12"/><line x1="19" y1="12" x2="22" y2="12"/>
+  </svg>
+  <h1>MRMS Radar Viewer</h1>
+  <span class="badge">CONUS</span>
+  <span id="status">Loading…</span>
+</header>
+
+<div id="map"></div>
+<div id="loading"><div class="spinner"></div></div>
+
+<div id="controls">
+  <div class="ctrl-row">
+    <!-- play/pause -->
+    <button id="btn-play" title="Play / Pause">
+      <svg id="icon-play" width="14" height="14" viewBox="0 0 24 24" fill="white"><polygon points="5,3 19,12 5,21"/></svg>
+      <svg id="icon-pause" width="14" height="14" viewBox="0 0 24 24" fill="white" style="display:none"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
+    </button>
+
+    <!-- step back -->
+    <button class="btn-step" id="btn-prev" title="Step back">
+      <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><polygon points="19,5 5,12 19,19"/></svg>
+    </button>
+
+    <!-- timeline -->
+    <input type="range" id="timeline" min="0" value="0" step="1" />
+
+    <!-- step forward -->
+    <button class="btn-step" id="btn-next" title="Step forward">
+      <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><polygon points="5,5 19,12 5,19"/></svg>
+    </button>
+
+    <!-- time label -->
+    <span id="time-label">--</span>
+  </div>
+
+  <div class="ctrl-row">
+    <!-- speed -->
+    <label style="font-size:.75rem;color:#8b949e">Speed</label>
+    <select id="speed">
+      <option value="1000">Slow (1 s)</option>
+      <option value="600" selected>Normal (0.6 s)</option>
+      <option value="300">Fast (0.3 s)</option>
+      <option value="150">Turbo (0.15 s)</option>
+    </select>
+
+    <!-- opacity -->
+    <label id="opacity-label">Opacity</label>
+    <input type="range" id="opacity" min="0" max="1" step=".05" value="0.75" />
+
+    <!-- color scheme -->
+    <label style="font-size:.75rem;color:#8b949e">Color</label>
+    <select id="scheme">
+      <option value="6">NEXRAD</option>
+      <option value="2">Universal Blue</option>
+      <option value="1">Original</option>
+      <option value="3">TITAN</option>
+      <option value="4">TWC</option>
+      <option value="7">Rainbow</option>
+      <option value="8">Dark Sky</option>
+    </select>
+
+    <!-- base map -->
+    <div class="base-btns">
+      <button class="base-btn active" data-base="dark">Dark</button>
+      <button class="base-btn" data-base="streets">Streets</button>
+      <button class="base-btn" data-base="satellite">Satellite</button>
+      <button class="base-btn" data-base="topo">Topo</button>
+    </div>
+  </div>
+</div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+// ── Base tile layers ─────────────────────────────────────────────────────────
+const BASE_LAYERS = {
+  dark: L.tileLayer(
+    'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',
+    { attribution: '&copy; <a href="https://carto.com/">CARTO</a>', subdomains: 'abcd', maxZoom: 20 }
+  ),
+  streets: L.tileLayer(
+    'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
+    { attribution: '&copy; <a href="https://openstreetmap.org">OSM</a>' }
+  ),
+  satellite: L.tileLayer(
+    'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+    { attribution: '&copy; Esri' }
+  ),
+  topo: L.tileLayer(
+    'https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png',
+    { attribution: '&copy; OpenTopoMap' }
+  ),
+};
+
+// ── Map init ─────────────────────────────────────────────────────────────────
+const map = L.map('map', {
+  center: [38.5, -96],
+  zoom: 4,
+  layers: [BASE_LAYERS.dark],
+  zoomControl: true,
+});
+
+// ── State ────────────────────────────────────────────────────────────────────
+let frames      = [];      // [{time, path}]
+let layers      = [];      // Leaflet tile layers, one per frame
+let currentIdx  = 0;
+let playing     = false;
+let timer       = null;
+let opacity     = 0.75;
+let scheme      = 6;
+let host        = '';
+
+// ── UI refs ──────────────────────────────────────────────────────────────────
+const btnPlay    = document.getElementById('btn-play');
+const iconPlay   = document.getElementById('icon-play');
+const iconPause  = document.getElementById('icon-pause');
+const btnPrev    = document.getElementById('btn-prev');
+const btnNext    = document.getElementById('btn-next');
+const timeline   = document.getElementById('timeline');
+const timeLabel  = document.getElementById('time-label');
+const speedSel   = document.getElementById('speed');
+const opacitySel = document.getElementById('opacity');
+const schemeSel  = document.getElementById('scheme');
+const statusEl   = document.getElementById('status');
+const loadingEl  = document.getElementById('loading');
+
+// ── Helpers ──────────────────────────────────────────────────────────────────
+function formatTime(unix) {
+  return new Date(unix * 1000).toLocaleString('en-US', {
+    month: 'short', day: 'numeric',
+    hour: '2-digit', minute: '2-digit',
+    timeZoneName: 'short',
+  });
+}
+
+function tileUrl(frame) {
+  // RainViewer tile URL: host + path + /256/{z}/{x}/{y}/{scheme}/1_1.png
+  // Last two params: smooth=1, snow=1
+  return `${host}${frame.path}/256/{z}/{x}/{y}/${scheme}/1_1.png`;
+}
+
+function setLoading(on) {
+  loadingEl.classList.toggle('hidden', !on);
+}
+
+// ── Radar layers ─────────────────────────────────────────────────────────────
+function buildLayers() {
+  // Remove existing radar layers
+  layers.forEach(l => { if (map.hasLayer(l)) map.removeLayer(l); });
+  layers = frames.map(f =>
+    L.tileLayer(tileUrl(f), {
+      opacity: 0,
+      tileSize: 256,
+      zIndex: 10,
+      attribution: 'Radar &copy; <a href="https://rainviewer.com">RainViewer</a> / NOAA MRMS',
+    })
+  );
+}
+
+function showFrame(idx, animate = false) {
+  if (!layers.length) return;
+
+  const prev = layers[currentIdx];
+  const next = layers[idx];
+
+  // Ensure next layer is on the map
+  if (!map.hasLayer(next)) map.addLayer(next);
+  next.setOpacity(opacity);
+
+  if (prev && prev !== next) {
+    if (animate) {
+      // Brief crossfade
+      setTimeout(() => {
+        if (map.hasLayer(prev)) map.removeLayer(prev);
+      }, 150);
+    } else {
+      if (map.hasLayer(prev)) map.removeLayer(prev);
+    }
+  }
+
+  currentIdx = idx;
+  timeline.value = idx;
+  timeLabel.textContent = formatTime(frames[idx].time);
+
+  // keep only adjacent frames preloaded to save memory
+  layers.forEach((l, i) => {
+    if (Math.abs(i - idx) > 2 && map.hasLayer(l)) map.removeLayer(l);
+  });
+  // preload next
+  const preload = idx + 1 < layers.length ? layers[idx + 1] : null;
+  if (preload && !map.hasLayer(preload)) map.addLayer(preload);
+}
+
+// ── Animation ────────────────────────────────────────────────────────────────
+function step() {
+  let next = currentIdx + 1;
+  if (next >= frames.length) next = 0;
+  showFrame(next, true);
+}
+
+function startPlay() {
+  playing = true;
+  iconPlay.style.display  = 'none';
+  iconPause.style.display = '';
+  const interval = parseInt(speedSel.value, 10);
+  timer = setInterval(step, interval);
+}
+
+function stopPlay() {
+  playing = false;
+  iconPlay.style.display  = '';
+  iconPause.style.display = 'none';
+  clearInterval(timer);
+  timer = null;
+}
+
+// ── Data fetch ───────────────────────────────────────────────────────────────
+async function fetchRadar() {
+  setLoading(true);
+  statusEl.textContent = 'Fetching radar data…';
+  statusEl.className = '';
+
+  try {
+    const res  = await fetch('https://api.rainviewer.com/public/weather-maps.json');
+    const data = await res.json();
+
+    host   = data.host;
+    frames = [...(data.radar.past || []), ...(data.radar.nowcast || [])];
+
+    if (!frames.length) throw new Error('No radar frames available');
+
+    timeline.max = frames.length - 1;
+    buildLayers();
+    showFrame(frames.length - 1); // start at most recent
+
+    statusEl.textContent = `Live · ${frames.length} frames`;
+    statusEl.className   = 'live';
+  } catch (err) {
+    statusEl.textContent = 'Error loading radar';
+    console.error(err);
+  } finally {
+    setLoading(false);
+  }
+}
+
+// ── Event wiring ─────────────────────────────────────────────────────────────
+btnPlay.addEventListener('click', () => playing ? stopPlay() : startPlay());
+
+btnPrev.addEventListener('click', () => {
+  stopPlay();
+  const prev = (currentIdx - 1 + frames.length) % frames.length;
+  showFrame(prev);
+});
+
+btnNext.addEventListener('click', () => {
+  stopPlay();
+  const next = (currentIdx + 1) % frames.length;
+  showFrame(next);
+});
+
+timeline.addEventListener('input', () => {
+  stopPlay();
+  showFrame(parseInt(timeline.value, 10));
+});
+
+speedSel.addEventListener('change', () => {
+  if (playing) { stopPlay(); startPlay(); }
+});
+
+opacitySel.addEventListener('input', () => {
+  opacity = parseFloat(opacitySel.value);
+  if (layers[currentIdx] && map.hasLayer(layers[currentIdx])) {
+    layers[currentIdx].setOpacity(opacity);
+  }
+});
+
+schemeSel.addEventListener('change', () => {
+  scheme = parseInt(schemeSel.value, 10);
+  const wasPlaying = playing;
+  stopPlay();
+  buildLayers();
+  showFrame(currentIdx);
+  if (wasPlaying) startPlay();
+});
+
+// Base map buttons
+document.querySelectorAll('.base-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.base-btn').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    Object.values(BASE_LAYERS).forEach(l => { if (map.hasLayer(l)) map.removeLayer(l); });
+    BASE_LAYERS[btn.dataset.base].addTo(map);
+    // re-add current radar layer on top
+    if (layers[currentIdx] && !map.hasLayer(layers[currentIdx])) {
+      map.addLayer(layers[currentIdx]);
+    }
+  });
+});
+
+// Keyboard shortcuts
+document.addEventListener('keydown', e => {
+  if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
+  if (e.code === 'Space')      { e.preventDefault(); btnPlay.click(); }
+  if (e.code === 'ArrowLeft')  btnPrev.click();
+  if (e.code === 'ArrowRight') btnNext.click();
+});
+
+// ── Init ─────────────────────────────────────────────────────────────────────
+fetchRadar();
+
+// Auto-refresh every 5 min to pick up new frames
+setInterval(() => {
+  const wasPlaying = playing;
+  stopPlay();
+  fetchRadar().then(() => { if (wasPlaying) startPlay(); });
+}, 5 * 60 * 1000);
+</script>
+</body>
+</html>
